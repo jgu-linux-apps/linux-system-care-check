@@ -51,7 +51,7 @@ running them.
 ## Install
 
 ```bash
-sudo apt install ./linux-system-care-check_0.4.10_all.deb
+sudo apt install ./linux-system-care-check_0.4.11_all.deb
 ```
 
 Recommended: `udisks2` (drive health), `power-profiles-daemon`, `gnome-shell-extension-appindicator` (tray
@@ -66,6 +66,9 @@ python3 -m unittest discover -s tests -v
 
 ## Version history
 
+- **0.4.11** (2026-11-28): the live tray icon is much lighter on GNOME Shell: it sends an update only when the
+  picture or text really changes, ignores small jumps (a number redraws at ±3, at least every 15 s; a graph every
+  6 s) and never resends the title. About 18 tray signals a minute instead of about 80.
 - **0.4.10** (2026-11-17): Hologram light: the menu in the sidebar's corner has readable dark text.
 - **0.4.9** (2026-11-16): the tray icon no longer disappears after changing the language (the background
   process restarts in place); it also re-registers by itself if the tray host loses it.

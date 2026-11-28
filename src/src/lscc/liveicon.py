@@ -1,5 +1,6 @@
 """Live tray icon: draws CPU / RAM / temperature / network as a tiny graph or a number into ARGB pixels
 for the StatusNotifierItem IconPixmap (no GTK in here — plain pycairo on an image surface)."""
+import time
 import cairo
 
 from . import health, hw
@@ -97,6 +98,18 @@ class LiveIcon:
     def __init__(self):
         self.sampler = Sampler()
         self.hist = {"cpu": [], "ram": [], "temp": [], "rx": [], "tx": []}
+        self.shown = {}                                    # metric -> (value, time) last drawn as a number
+        self.graph_at = {}                                 # metric -> (time, (img, tip)) of the last drawn graph
+
+    def _steady(self, key, v, step=3, every=15):
+        """The value to draw: keep the last one while it moves less than `step` and is under `every` s old,
+        so the icon (and the tray host, which redraws on each change) is not refreshed for noise."""
+        now = time.monotonic()
+        last = self.shown.get(key)
+        if last and v is not None and abs(v - last[0]) < step and now - last[1] < every:
+            return last[0]
+        self.shown[key] = (v or 0, now)
+        return v or 0
 
     def _push(self, key, v):
         h = self.hist[key]
@@ -113,6 +126,13 @@ class LiveIcon:
         self._push("temp", temp)
         self._push("rx", d["rx"])
         self._push("tx", d["tx"])
+        if style != "number":                              # graphs: redraw every 6 s at most
+            last = self.graph_at.get(metric)
+            if last and time.monotonic() - last[0] < 6:
+                return last[1]
+        else:
+            cpu, ram, temp = (self._steady("cpu", cpu), self._steady("ram", ram, 2, 30),
+                              self._steady("temp", temp, 2, 30))
         if metric == "cpu":
             tip = f"CPU {cpu or 0:.0f}%"
             img = draw_number(f"{cpu or 0:.0f}", (cpu or 0) / 100) if style == "number" else draw_graph([self.hist["cpu"]], [None])
@@ -131,4 +151,6 @@ class LiveIcon:
             else:
                 top = max([v or 0 for v in self.hist["rx"] + self.hist["tx"]] + [50_000])
                 img = draw_graph([self.hist["rx"], self.hist["tx"]], [GREEN, ORANGE], 0, top, mirror=True)
+        if style != "number":
+            self.graph_at[metric] = (time.monotonic(), (img, tip))
         return img, tip

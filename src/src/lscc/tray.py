@@ -164,7 +164,10 @@ class Tray:
     # ------------------------------------------------ public API
     def set_pixmap(self, width, height, argb):
         """Live icon: ARGB32 pixels in network byte order (None = back to the named icon)."""
-        self.pixmap = (width, height, argb) if argb else None
+        new = (width, height, bytes(argb)) if argb else None
+        if new == getattr(self, "pixmap", None):
+            return                                          # same picture: no signal (each one makes the shell redraw)
+        self.pixmap = new
         self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewIcon", None)
 
     def set_icon(self, name):
@@ -176,7 +179,6 @@ class Tray:
         if text != self.tooltip:
             self.tooltip = text
             self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewToolTip", None)
-            self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewTitle", None)
 
     def set_items(self, items):
         self.items = self._check(items)
@@ -196,7 +198,7 @@ class Tray:
         return {
             "Category": GLib.Variant("s", "SystemServices"),
             "Id": GLib.Variant("s", self.app_id),
-            "Title": GLib.Variant("s", self.tooltip),
+            "Title": GLib.Variant("s", self.title),
             "Status": GLib.Variant("s", "Active"),
             "WindowId": GLib.Variant("i", 0),
             "IconName": GLib.Variant("s", "" if getattr(self, "pixmap", None) else self.icon_name),

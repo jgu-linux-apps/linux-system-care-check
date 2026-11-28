@@ -136,7 +136,7 @@ class Background:
         if want and not self.live_timer:
             from .liveicon import LiveIcon
             self.live = self.live or LiveIcon()
-            self.live_timer = GLib.timeout_add_seconds(2, self._live_tick)
+            self.live_timer = GLib.timeout_add_seconds(3, self._live_tick)
             self._live_tick()
         elif not want and self.live_timer:
             GLib.source_remove(self.live_timer)
