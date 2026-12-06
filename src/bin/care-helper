@@ -15,7 +15,7 @@ for cand in ("/usr/share/linux-system-care-check/src",
     if os.path.isdir(os.path.join(cand, "lscc")):
         sys.path.insert(0, os.path.abspath(cand))
         break
-from lscc import safety  # noqa: E402
+from lscc import network, safety  # noqa: E402
 
 ENV = dict(os.environ, LC_ALL="C", LANG="C", DEBIAN_FRONTEND="noninteractive",
            PATH="/usr/sbin:/usr/bin:/sbin:/bin")
@@ -339,6 +339,75 @@ def op_unattended(args):
     print(f"{AUTO_UPGRADES}: Unattended-Upgrade {v}", flush=True)
 
 
+# ------------------------------------------------------------------ firewall (ufw)
+REENABLE_UNIT = "lscc-firewall-reenable"
+
+
+def op_fw_status(_a):
+    """Read only: the rule list lives in root-only files."""
+    if not os.path.exists("/usr/sbin/ufw"):
+        die("ufw is not installed")
+    print(out(["ufw", "status", "verbose"]))
+    print(out(["ufw", "status", "numbered"]))
+
+
+def _stop_reenable():
+    subprocess.run(["systemctl", "stop", REENABLE_UNIT + ".timer"], env=ENV, capture_output=True)
+
+
+def op_fw_enable(_a):
+    _stop_reenable()
+    run(["ufw", "--force", "enable"])
+
+
+def op_fw_disable(args):
+    """Disable; with N minutes (1..1440) a systemd timer turns it back on, even if the app is closed."""
+    mins = args[0] if args else "0"
+    if not re.fullmatch(r"\d{1,4}", mins) or int(mins) > 1440:
+        die("bad minutes")
+    _stop_reenable()
+    run(["ufw", "disable"])
+    if int(mins):
+        run(["systemd-run", "--unit=" + REENABLE_UNIT, f"--on-active={int(mins)}m", "--timer-property=AccuracySec=10s",
+             "/usr/sbin/ufw", "--force", "enable"])
+
+
+def op_fw_add(args):
+    """fw-add POSITION ACTION DIR PROTO PORT SRC [COMMENT] — POSITION 0 = at the end."""
+    if len(args) not in (6, 7):
+        die("fw-add needs 6 or 7 arguments")
+    pos = args[0]
+    try:
+        rule = network.rule_args(*args[1:])
+    except ValueError as e:
+        die(str(e))
+    if not re.fullmatch(r"\d{1,4}", pos):
+        die("bad position")
+    count = len(network.parse_ufw_status(out(["ufw", "status", "numbered"]))["rules"])
+    if int(pos) and int(pos) <= count:
+        run(["ufw", "insert", pos, *rule])
+    else:
+        run(["ufw", *rule])
+
+
+def op_fw_delete(args):
+    """fw-delete NUMBER RULE-TEXT — deleted only if rule NUMBER still reads exactly RULE-TEXT."""
+    if len(args) != 2 or not re.fullmatch(r"\d{1,4}", args[0]):
+        die("fw-delete needs NUMBER and the rule text")
+    rules = network.parse_ufw_status(out(["ufw", "status", "numbered"]))["rules"]
+    r = next((r for r in rules if r["num"] == int(args[0])), None)
+    if r is None or r["text"] != args[1]:
+        die("the rule list changed; reload it and try again")
+    run(["ufw", "--force", "delete", args[0]])
+
+
+def op_fw_default(args):
+    """fw-default incoming|outgoing allow|deny|reject"""
+    if len(args) != 2 or args[0] not in ("incoming", "outgoing") or args[1] not in network.POLICIES:
+        die("bad default policy")
+    run(["ufw", "default", args[1], args[0]])
+
+
 OPS = {
     "apt-refresh": op_apt_refresh, "apt-upgrade": op_apt_upgrade, "snap-refresh": op_snap_refresh,
     "flatpak-update": op_flatpak_update, "fwupd-update": op_fwupd_update,
@@ -348,6 +417,8 @@ OPS = {
     "flatpak-remove": op_flatpak_remove, "install-timevault": op_install_timevault,
     "battery-set": op_battery_set, "battery-apply": op_battery_apply, "battery-reset": op_battery_reset,
     "unattended": op_unattended,
+    "fw-status": op_fw_status, "fw-enable": op_fw_enable, "fw-disable": op_fw_disable, "fw-add": op_fw_add,
+    "fw-delete": op_fw_delete, "fw-default": op_fw_default,
 }
 
 

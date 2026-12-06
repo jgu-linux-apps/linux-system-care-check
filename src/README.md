@@ -1,14 +1,14 @@
 # Linux System Care Check
 
 A system care center for Ubuntu with GNOME. One window shows updates, cleanup, installed programs (web apps
-included), autostart, disk health, battery and temperatures, plus backups with **Linux Backup TimeVault**.
+included), autostart, disk health, battery and temperatures, the firewall, routing and Wi-Fi, plus backups with **Linux Backup TimeVault**.
 Background checks show notifications with buttons.
 
 Part of the **JGu Linux Apps** series. Created by: JGu · Supported by Claude.
 
 > **Safe by design.** Preview mode is on by default, so the app shows what it would do and changes nothing.
 > Every change is listed in full and confirmed first. It only uses the system's own tools (apt, snap, flatpak,
-> fwupd, journalctl) and never `purge`. Nothing runs on its own unless you switch it on in Settings.
+> fwupd, journalctl, ufw) and never `purge`. Nothing runs on its own unless you switch it on in Settings.
 
 ## Features
 
@@ -22,6 +22,9 @@ Part of the **JGu Linux Apps** series. Created by: JGu · Supported by Claude.
 | **Disk** | Space per partition, drive health from SMART through UDisks2 (wear, hours, temperature), and the largest folders in your home |
 | **Battery** | Health and cycles, plus a charge limit: the kernel `charge_control_end_threshold`, `charge_types` (Long_Life) or Lenovo conservation mode. The limit is re-applied at boot. Also the power profile |
 | **Monitor** | Charts view or htop view (per-core meters, process table with F3/F6/F9). Live CPU and RAM charts, plus every hwmon sensor (CPU, NVMe, GPU, board) and fan with a sparkline, refreshed every 2 s |
+| **Firewall** | Turn ufw on or off (optionally for 15 min / 1 h / 4 h only), default policies, the rule list, add rules like a cloud firewall portal (templates, ports and ranges, source, position) with a live conflict check and the exact command, delete rules. Warns about duplicate, shadowed and risky rules (databases or remote desktop open to the internet), and a traffic test shows which rule a packet would hit |
+| **Routing** | The IPv4 / IPv6 routing table with the default route in use, and "where does traffic go?" for any address, with ping |
+| **Wi-Fi** | Signal (dBm and %), band, channel, link speed, ping to the router, a live signal chart, networks nearby and a crowded-channel hint |
 | **Linux Backup TimeVault** | Backup state, "Back up now" and restore guidance. If TimeVault is missing, the app downloads the newest release from GitHub, checks it and installs it |
 | **History and restore** | A log of every action, with undo for autostart and battery changes, the commands to reinstall removed programs, and the TimeVault backup taken before each change |
 
@@ -51,7 +54,7 @@ running them.
 ## Install
 
 ```bash
-sudo apt install ./linux-system-care-check_0.4.11_all.deb
+sudo apt install ./linux-system-care-check_0.5.0_all.deb
 ```
 
 Recommended: `udisks2` (drive health), `power-profiles-daemon`, `gnome-shell-extension-appindicator` (tray
@@ -66,6 +69,12 @@ python3 -m unittest discover -s tests -v
 
 ## Version history
 
+- **0.5.0** (2026-12-06): new Network section. Firewall: turn ufw on or off (optionally only for 15 min / 1 h /
+  4 h, a systemd timer turns it back on), default policies, the rule list, adding rules (templates, port ranges,
+  source, position) with a live conflict check and the exact ufw command, deleting rules, warnings for duplicate,
+  shadowed and risky rules, and a traffic test that shows which rule a packet would hit. Routing: the routing
+  table with the route in use, and "where does traffic go?" with ping. Wi-Fi: signal, band, channel, link speed,
+  ping to the router, a live signal chart and networks nearby with a crowded-channel hint.
 - **0.4.11** (2026-11-28): the live tray icon is much lighter on GNOME Shell: it sends an update only when the
   picture or text really changes, ignores small jumps (a number redraws at ±3, at least every 15 s; a graph every
   6 s) and never resends the title. About 18 tray signals a minute instead of about 80.

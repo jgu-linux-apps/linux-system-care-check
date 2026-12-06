@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from lscc import autostart, background, cleanup, hw, logarchive, metrics, procs, programs, safety, updates  # noqa: E402
+from lscc import autostart, background, cleanup, hw, logarchive, metrics, network, procs, programs, safety, updates  # noqa: E402
 
 
 class Safety(unittest.TestCase):
@@ -173,6 +173,89 @@ class I18n(unittest.TestCase):
                     if n.args[0].value not in EN:
                         missing.add(n.args[0].value)
         self.assertEqual(sorted(missing), [])
+
+
+UFW = """Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    192.168.1.0/24             # SSH LAN
+[ 2] 443/tcp                    ALLOW IN    Anywhere
+[ 3] 22/tcp                     ALLOW IN    192.168.1.0/24
+[ 4] 22/tcp                     DENY IN     192.168.1.7
+[ 5] 3306/tcp                   ALLOW IN    Anywhere
+[ 6] 27015:27030/udp            ALLOW IN    10.0.0.0/8
+[ 7] OpenSSH                    ALLOW IN    Anywhere
+[ 8] 443/tcp (v6)               ALLOW IN    Anywhere (v6)
+[ 9] 53                         ALLOW OUT   Anywhere                   (out)
+OK
+"""
+
+
+class Network(unittest.TestCase):
+    def test_parse_status(self):
+        st = network.parse_ufw_status(UFW)
+        self.assertTrue(st["active"])
+        self.assertEqual(st["defaults"], {"incoming": "deny", "outgoing": "allow", "routed": "disabled"})
+        r = st["rules"]
+        self.assertEqual(len(r), 9)
+        self.assertEqual((r[0]["ports"], r[0]["proto"], r[0]["src"], r[0]["comment"]), ([(22, 22)], "tcp", "192.168.1.0/24", "SSH LAN"))
+        self.assertEqual(r[5]["ports"], [(27015, 27030)])
+        self.assertEqual(r[6]["app"], "OpenSSH")
+        self.assertTrue(r[7]["v6"])
+        self.assertEqual((r[8]["dir"], r[8]["proto"]), ("out", "any"))
+
+    def test_issues(self):
+        found = {(k, r["num"]) for k, r, _o in network.issues(network.parse_ufw_status(UFW)["rules"])}
+        self.assertIn(("duplicate", 3), found)
+        self.assertIn(("shadowed", 4), found)          # 1 already allows the whole LAN, so the deny never fires
+        self.assertIn(("risky", 5), found)
+        self.assertNotIn(("risky", 2), found)
+        self.assertNotIn(("shadowed", 8), found)       # IPv6 copy of 2 is not a duplicate
+
+    def test_simulate(self):
+        st = network.parse_ufw_status(UFW)
+        r, act = network.simulate(st["rules"], st["defaults"], "192.168.1.7", 22)
+        self.assertEqual((r["num"], act), (1, "allow"))
+        r, act = network.simulate(st["rules"], st["defaults"], "8.8.8.8", 22)
+        self.assertEqual((r, act), (None, "deny"))
+        r, act = network.simulate(st["rules"], st["defaults"], "10.1.2.3", 27020, "udp")
+        self.assertEqual(r["num"], 6)
+        r, act = network.simulate(st["rules"], st["defaults"], "1.1.1.1", 53, "udp", "out")
+        self.assertEqual((r["num"], act), (9, "allow"))
+
+    def test_rule_args(self):
+        self.assertEqual(network.rule_args("allow", "in", "tcp", "22", "192.168.1.0/24", "SSH"),
+                         ["allow", "in", "proto", "tcp", "from", "192.168.1.0/24", "to", "any", "port", "22", "comment", "SSH"])
+        self.assertEqual(network.rule_args("deny", "out", "udp", "100-200", ""),
+                         ["deny", "out", "proto", "udp", "from", "any", "to", "any", "port", "100:200"])
+        for bad in (("open", "in", "tcp", "22", ""), ("allow", "in", "tcp", "70000", ""), ("allow", "in", "any", "1:5", ""),
+                    ("allow", "in", "tcp", "22", "1.2.3.4; rm -rf /"), ("allow", "in", "tcp", "22", "", "x'; reboot")):
+            with self.assertRaises(ValueError):
+                network.rule_args(*bad)
+
+    def test_routes_and_wifi(self):
+        rs = network.parse_routes([{"dst": "default", "gateway": "192.168.0.1", "dev": "wlo1", "metric": 600},
+                                   {"dst": "default", "gateway": "192.168.0.1", "dev": "enp2s0", "metric": 100, "flags": ["linkdown"]},
+                                   {"dst": "192.168.0.0/24", "dev": "wlo1", "protocol": "kernel"}])
+        self.assertEqual([r["used"] for r in rs], [True, False, False])
+        nets = network.parse_wifi_list("*:Home:57:6:2437 MHz:130 Mb/s:WPA2:5C\\:7B\\:5C\\:23\\:AC\\:01\n"
+                                       " :A:80:6:2437 MHz:130 Mb/s:WPA2:11\\:22\\:33\\:44\\:55\\:66\n"
+                                       " :B:70:5:2432 MHz:130 Mb/s::22\\:22\\:33\\:44\\:55\\:66\n"
+                                       " :C:30:11:2462 MHz:130 Mb/s:WPA2:33\\:22\\:33\\:44\\:55\\:66\n")
+        self.assertEqual(nets[0]["ssid"], "Home")
+        self.assertEqual(nets[0]["bssid"], "5C:7B:5C:23:AC:01")
+        self.assertEqual(network.channel_hint(nets), (6, 2, 1))
+        link = network.parse_iw_link("Connected to 5c:7b (on wlo1)\n\tSSID: Home\n\tfreq: 5180.0\n\tsignal: -65 dBm\n"
+                                     "\trx bitrate: 576.4 MBit/s 80MHz HE-MCS 5\n\ttx bitrate: 288.2 MBit/s 80MHz\n")
+        self.assertEqual((link["dbm"], link["freq"], link["rx"], link["width"]), (-65, 5180, "576.4", "80"))
+        self.assertEqual(network.signal_quality(-65)[1], "good")
+        self.assertEqual(network.band(5180), "5 GHz")
 
 
 class Background(unittest.TestCase):

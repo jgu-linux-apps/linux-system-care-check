@@ -7,7 +7,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import APP_NAME, settings  # noqa: E402
 from ..i18n import _  # noqa: E402
-from . import hwpages, pages  # noqa: E402
+from . import hwpages, netpages, pages  # noqa: E402
 
 PAGES = [
     ("overview", "Przegląd", "lscc-pulse-symbolic", pages.OverviewPage),
@@ -19,6 +19,10 @@ PAGES = [
     ("disk", "Dysk", "drive-harddisk-symbolic", hwpages.DiskPage),
     ("battery", "Bateria", "battery-good-symbolic", hwpages.BatteryPage),
     ("temps", "Monitor", "lscc-temp-symbolic", hwpages.TempsPage),
+    (None, "SIEĆ", None, None),
+    ("firewall", "Zapora", "security-high-symbolic", netpages.FirewallPage),
+    ("routing", "Routing", "network-workgroup-symbolic", netpages.RoutingPage),
+    ("wifi", "Wi‑Fi", "network-wireless-symbolic", netpages.WifiPage),
     (None, "KOPIE I HISTORIA", None, None),
     ("timevault", "Linux Backup TimeVault", "drive-multidisk-symbolic", pages.TimeVaultPage),
     ("history", "Historia i przywracanie", "document-open-recent-symbolic", pages.HistoryPage),
