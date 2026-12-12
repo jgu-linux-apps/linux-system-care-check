@@ -408,6 +408,22 @@ def op_fw_default(args):
     run(["ufw", "default", args[1], args[0]])
 
 
+def op_fw_logs(args):
+    """Read only: the firewall's kernel log lines, for users who cannot read the journal themselves."""
+    try:
+        cmd = network.log_command(int(args[0]) if args and args[0].isdigit() else -1)
+    except ValueError as e:
+        die(str(e))
+    print(out(cmd))
+
+
+def op_fw_logging(args):
+    """fw-logging off|low|medium"""
+    if len(args) != 1 or args[0] not in network.LOG_LEVELS:
+        die("bad logging level")
+    run(["ufw", "logging", args[0]])
+
+
 OPS = {
     "apt-refresh": op_apt_refresh, "apt-upgrade": op_apt_upgrade, "snap-refresh": op_snap_refresh,
     "flatpak-update": op_flatpak_update, "fwupd-update": op_fwupd_update,
@@ -419,6 +435,7 @@ OPS = {
     "unattended": op_unattended,
     "fw-status": op_fw_status, "fw-enable": op_fw_enable, "fw-disable": op_fw_disable, "fw-add": op_fw_add,
     "fw-delete": op_fw_delete, "fw-default": op_fw_default,
+    "fw-logs": op_fw_logs, "fw-logging": op_fw_logging,
 }
 
 

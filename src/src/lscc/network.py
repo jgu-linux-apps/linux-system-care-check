@@ -213,6 +213,144 @@ def rule_args(action, direction, proto, port, src, comment=""):
     return args
 
 
+# ====================================================================== firewall: log
+LOG_PERIODS = (5, 30, 1440)                # minutes: 5 min, 30 min, 24 h
+LOG_LEVELS = ("off", "low", "medium")
+LOG_MAX = 20000                            # newest entries read at most
+LOG_FIELD_RE = re.compile(r"\b([A-Z]+)=(\S*)")
+LOG_TAG_RE = re.compile(r"\[UFW ([A-Z ]+)\]")
+
+
+def fw_loglevel(path=UFW_CONF):
+    """'off' / 'low' / 'medium' / 'high' / 'full' from ufw.conf (readable by everyone)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip().upper().startswith("LOGLEVEL="):
+                    return line.split("=", 1)[1].strip().lower()
+    except OSError:
+        return ""
+    return "low"
+
+
+def log_command(minutes):
+    """The journalctl call for the kernel's UFW lines; the helper uses the same one."""
+    if minutes not in LOG_PERIODS:
+        raise ValueError("bad period")
+    return ["journalctl", "-k", f"--since=-{minutes}min", "-g", r"\[UFW ", "-o", "short-unix",
+            "-n", str(LOG_MAX), "-q", "--no-pager"]
+
+
+def parse_fw_log(text):
+    """journalctl -o short-unix lines → entries, oldest first. AUDIT lines (logging high) repeat
+    the real verdict and are skipped."""
+    res = []
+    for line in text.splitlines():
+        m = LOG_TAG_RE.search(line)
+        if not m:
+            continue
+        tag = m.group(1).strip()
+        if tag == "AUDIT" or tag.startswith("AUDIT "):
+            continue
+        try:
+            ts = float(line.split(None, 1)[0])
+        except (ValueError, IndexError):
+            continue
+        f = dict(LOG_FIELD_RE.findall(line[m.end():]))
+        iin, iout = f.get("IN", ""), f.get("OUT", "")
+        direction = "fwd" if iin and iout else "in" if iin else "out"
+        src, dst = f.get("SRC", ""), f.get("DST", "")
+        proto = f.get("PROTO", "")
+        res.append({"ts": ts, "action": "block" if "BLOCK" in tag else "allow" if "ALLOW" in tag else tag.lower(),
+                    "tag": tag, "dir": direction, "iface": iin or iout, "src": src, "dst": dst,
+                    "proto": proto.lower() if proto.isalpha() else proto,
+                    "spt": int(f["SPT"]) if f.get("SPT", "").isdigit() else None,
+                    "dpt": int(f["DPT"]) if f.get("DPT", "").isdigit() else None,
+                    "remote": src if direction == "in" else dst})
+    res.sort(key=lambda e: e["ts"])
+    return res
+
+
+def addr_query(text):
+    """Search text → matcher(ip) or None when the text is not an address, a prefix or a network.
+    '192.168.0' / '192.168.0.' match 192.168.0.0–255 (whole octets only: '192.168.1' does not match
+    192.168.10.5); '10.0.0.0/8' is a network; 'fe80:' an IPv6 prefix."""
+    q = (text or "").strip()
+    if not q:
+        return lambda _ip: True
+    if "/" in q:
+        try:
+            net = ipaddress.ip_network(q, strict=False)
+        except ValueError:
+            return None
+        def in_net(ip):
+            try:
+                a = ipaddress.ip_address(ip)
+            except ValueError:
+                return False
+            return a.version == net.version and a in net
+        return in_net
+    if ":" in q:
+        if not re.fullmatch(r"[0-9A-Fa-f:]+", q):
+            return None
+        ql = q.lower()
+        return lambda ip: ip.lower().startswith(ql)
+    q = q.rstrip(".")
+    parts = q.split(".")
+    if not 1 <= len(parts) <= 4 or not all(p.isdigit() and int(p) <= 255 for p in parts):
+        return None
+    if len(parts) == 4:
+        return lambda ip: ip == q
+    return lambda ip: ip.startswith(q + ".")
+
+
+def port_query(text):
+    """'443' / '27015:27030' / '27015-27030' / '22,80,443' → matcher(port) or None when invalid."""
+    q = (text or "").replace(" ", "")
+    if not q:
+        return lambda _p: True
+    ranges = []
+    for part in q.split(","):
+        pp = parse_port(part)
+        if pp is None:
+            return None
+        ranges.append(pp)
+    return lambda p: p is not None and any(lo <= p <= hi for lo, hi in ranges)
+
+
+def filter_log(entries, direction="all", action="all", match=None, port=None):
+    """direction: all / in / out; action: all / block / allow; match from addr_query (src or dst);
+    port from port_query (source or destination port)."""
+    out = []
+    for e in entries:
+        if direction != "all" and e["dir"] != direction:
+            continue
+        if action != "all" and e["action"] != action:
+            continue
+        if match and not (match(e["src"]) or match(e["dst"])):
+            continue
+        if port and not (port(e["dpt"]) or port(e["spt"])):
+            continue
+        out.append(e)
+    return out
+
+
+def log_summary(entries, top=5):
+    """Counts and the busiest remote addresses and ports."""
+    from collections import Counter
+    c = Counter()
+    addrs, ports = Counter(), Counter()
+    for e in entries:
+        c[e["dir"]] += 1
+        c[e["action"]] += 1
+        if e["remote"]:
+            addrs[e["remote"]] += 1
+        if e["dpt"] is not None:
+            ports[(e["dpt"], e["proto"])] += 1
+    return {"total": len(entries), "in": c["in"], "out": c["out"], "fwd": c["fwd"], "block": c["block"],
+            "allow": c["allow"], "addrs": addrs.most_common(top), "ports": ports.most_common(top)}
+
+
 # ====================================================================== routing
 def routes(v6=False):
     rc, out, _e = run(["ip", "-j", "-6" if v6 else "-4", "route", "show", "table", "main"])

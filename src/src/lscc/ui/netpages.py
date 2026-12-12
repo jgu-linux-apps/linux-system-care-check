@@ -555,3 +555,223 @@ class WifiPage(Gtk.Box):
         self.hint.set_text(_("Kanał {c} jest zatłoczony ({n} sieci obok). W routerze lepszy będzie kanał {b}.").format(
             c=h[0], n=h[1], b=h[2]) if h else "")
 
+
+
+# ====================================================================== Firewall log
+LOG_PERIOD_NAMES = ("Ostatnie 5 minut", "Ostatnie 30 minut", "Ostatnie 24 godziny")
+LOG_DIRS = ("all", "in", "out")
+LOG_ACTIONS = ("all", "block", "allow")
+LOG_ROWS = 300
+
+
+def _can_read_journal():
+    """Members of adm / systemd-journal (and root) read the kernel log; others go through the helper."""
+    import grp
+    import os
+    if os.geteuid() == 0:
+        return True
+    names = set()
+    for g in os.getgroups():
+        try:
+            names.add(grp.getgrgid(g).gr_name)
+        except KeyError:
+            pass
+    return bool(names & {"adm", "systemd-journal", "wheel"})
+
+
+class FirewallLogPage(Gtk.Box):
+    """What ufw wrote to the kernel log: inbound and outbound packets of the last 5 min / 30 min / 24 h,
+    filtered by direction, verdict and an address, prefix (first octets) or network."""
+
+    def __init__(self, win):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.win = win
+        self.entries = None
+        self.period = 0
+        self.via_helper = False
+        self.box = page_box()
+        self.append(scrolled(self.box))
+        self._build()
+        if _can_read_journal():
+            self._load()
+
+    # ------------------------------------------------------------ layout
+    def _build(self):
+        self.box.append(header(_("Logi zapory"), _("Ruch przychodzący i wychodzący zapisany przez ufw"),
+                               button(_("Odśwież"), self._load, icon="view-refresh-symbolic")))
+        self.level_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.append(self.level_box)
+        self._level_card()
+
+        grp = Adw.PreferencesGroup(title=_("Filtr"))
+        self.w_period = _combo(_("Okres"), [_(t) for t in LOG_PERIOD_NAMES])
+        self.w_dir = _combo(_("Kierunek"), [_("Wszystkie"), _("Przychodzące"), _("Wychodzące")])
+        self.w_act = _combo(_("Wynik"), [_("Wszystkie"), _("Zablokowane"), _("Przepuszczone")])
+        self.w_addr = Adw.EntryRow(title=_("Adres, początek adresu lub sieć (np. 192.168.0 albo 10.0.0.0/8)"))
+        self.w_port = Adw.EntryRow(title=_("Port, zakres lub lista (np. 443, 27015:27030 albo 22,80,443)"))
+        for w in (self.w_period, self.w_dir, self.w_act, self.w_addr, self.w_port):
+            grp.add(w)
+        self.w_period.connect("notify::selected", self._period_changed)
+        self.w_dir.connect("notify::selected", lambda *_a: self._show())
+        self.w_act.connect("notify::selected", lambda *_a: self._show())
+        self.w_addr.connect("changed", lambda *_a: self._show())
+        self.w_port.connect("changed", lambda *_a: self._show())
+        self.box.append(grp)
+
+        self.out = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.box.append(self.out)
+        self._show()
+
+    def _level_card(self):
+        clear(self.level_box)
+        lvl = network.fw_loglevel()
+        if lvl in ("medium", "high", "full") or not lvl:
+            return
+        c = card()
+        if lvl == "off":
+            c.append(label(_("Logowanie zapory jest wyłączone"), "title-4"))
+            c.append(label(_("ufw nic nie zapisuje, więc nie ma czego pokazać. Poziom medium zapisuje zablokowane "
+                             "i nowe przepuszczone połączenia w obu kierunkach."), "dim-label"))
+        else:
+            c.append(label(_("Poziom logowania: low — widać tylko zablokowane pakiety"), "title-4"))
+            c.append(label(_("Przepuszczony ruch (w tym prawie cały wychodzący) nie jest zapisywany. Poziom medium "
+                             "zapisuje też nowe przepuszczone połączenia; dziennik będzie większy."), "dim-label"))
+        b = button(_("Ustaw poziom medium"), self._set_medium, icon="dialog-password-symbolic")
+        b.set_halign(Gtk.Align.START)
+        c.append(b)
+        c.add_css_class("lscc-warn-card")
+        self.level_box.append(c)
+
+    def _show(self):
+        clear(self.out)
+        if self.entries is None:
+            c = card()
+            if _can_read_journal():
+                c.append(label(_("Wczytywanie…"), "dim-label"))
+            else:
+                c.append(label(_("Dziennik jądra jest dostępny tylko dla administratora."), "title-4"))
+                c.append(label(_("Wczytanie niczego nie zmienia — aplikacja tylko odczyta wpisy zapory."), "dim-label"))
+                b = button(_("Wczytaj logi"), lambda: self._load(helper=True), primary=True, icon="dialog-password-symbolic")
+                b.set_halign(Gtk.Align.START)
+                c.append(b)
+            self.out.append(c)
+            return
+        match = network.addr_query(self.w_addr.get_text())
+        if match is None:
+            self.w_addr.add_css_class("error")
+            self.out.append(label(_("Wpisz adres IP, jego początek (np. 192.168.0) albo sieć (np. 10.0.0.0/8)."), "dim-label"))
+            return
+        self.w_addr.remove_css_class("error")
+        pmatch = network.port_query(self.w_port.get_text())
+        if pmatch is None:
+            self.w_port.add_css_class("error")
+            self.out.append(label(_("Wpisz port (1–65535), zakres (np. 27015:27030) albo listę po przecinku."), "dim-label"))
+            return
+        self.w_port.remove_css_class("error")
+        shown = network.filter_log(self.entries, LOG_DIRS[self.w_dir.get_selected()],
+                                   LOG_ACTIONS[self.w_act.get_selected()], match, pmatch)
+        self._summary(shown)
+        self._list(shown)
+
+    def _summary(self, shown):
+        s = network.log_summary(shown)
+        c = card()
+        row = Gtk.Box(spacing=8)
+        row.append(chip(f"{s['total']} {_('wpisów')}", ""))
+        row.append(chip(f"↓ {_('przychodzące')} {s['in']}", ""))
+        row.append(chip(f"↑ {_('wychodzące')} {s['out']}", ""))
+        row.append(chip(f"{_('zablokowane')} {s['block']}", "sec" if s["block"] else ""))
+        row.append(chip(f"{_('przepuszczone')} {s['allow']}", "ok" if s["allow"] else ""))
+        c.append(row)
+        if s["addrs"]:
+            c.append(label(_("Najczęstsze adresy (kliknij, aby filtrować)"), "dim-label caption"))
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, column_spacing=6, row_spacing=6,
+                              homogeneous=False, halign=Gtk.Align.START)
+            for addr, n in s["addrs"]:
+                b = Gtk.Button(label=f"{addr}  ×{n}", halign=Gtk.Align.START)
+                b.add_css_class("flat")
+                b.connect("clicked", lambda *_a, a=addr: self.w_addr.set_text(a))
+                fb.append(b)
+            c.append(fb)
+        if s["ports"]:
+            c.append(label(_("Najczęstsze porty docelowe (kliknij, aby filtrować)"), "dim-label caption"))
+            fp = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, column_spacing=6, row_spacing=6,
+                             homogeneous=False, halign=Gtk.Align.START)
+            for (p, pr), n in s["ports"]:
+                b = Gtk.Button(label=f"{p}/{pr}  ×{n}", halign=Gtk.Align.START)
+                b.add_css_class("flat")
+                b.connect("clicked", lambda *_a, pp=p: self.w_port.set_text(str(pp)))
+                fp.append(b)
+            c.append(fp)
+        self.out.append(c)
+
+    def _list(self, shown):
+        import time
+        grp = Adw.PreferencesGroup(title=_("Wpisy"))
+        if len(shown) > LOG_ROWS:
+            grp.set_description(_("Najnowsze {n} z {total}.").format(n=LOG_ROWS, total=len(shown)))
+        if self.via_helper:
+            grp.set_header_suffix(label(_("odczyt jako administrator"), "dim-label caption", wrap=False))
+        if not shown:
+            grp.add(Adw.ActionRow(title=_("Brak wpisów w tym okresie.")))
+        fmt = "%H:%M:%S" if network.LOG_PERIODS[self.period] < 1440 else "%d.%m %H:%M:%S"
+        for e in reversed(shown[-LOG_ROWS:]):
+            arrow = {"in": "↓", "out": "↑"}.get(e["dir"], "⇄")
+            port = f":{e['dpt']}" if e["dpt"] is not None else ""
+            proto = e["proto"].upper() if e["proto"] else ""
+            row = Adw.ActionRow(title=GLib.markup_escape_text(
+                f"{time.strftime(fmt, time.localtime(e['ts']))}   {arrow} {e['remote'] or '?'}  {port} {proto}".rstrip()))
+            sub = f"{e['src']}{':' + str(e['spt']) if e['spt'] is not None else ''} → {e['dst']}{port}"
+            if e["iface"]:
+                sub += f" · {e['iface']}"
+            row.set_subtitle(GLib.markup_escape_text(sub))
+            row.set_subtitle_selectable(True)
+            kind, txt = ("sec", _("Zablokowany")) if e["action"] == "block" else \
+                ("ok", _("Przepuszczony")) if e["action"] == "allow" else ("warn", e["tag"])
+            row.add_prefix(chip(txt, kind))
+            grp.add(row)
+        self.out.append(grp)
+
+    # ------------------------------------------------------------ actions
+    def _period_changed(self, *_a):
+        self.period = self.w_period.get_selected()
+        if self.entries is not None or _can_read_journal():
+            self._load(helper=self.via_helper)
+
+    def _load(self, helper=None):
+        helper = self.via_helper if helper is None else helper
+        if not helper and not _can_read_journal():
+            self._show()
+            return
+        minutes = network.LOG_PERIODS[self.period]
+
+        def work():
+            if helper:
+                return helperclient.run("fw-logs", str(minutes), preview=False, timeout=120)
+            from ..sysrun import run
+            rc, out, err = run(network.log_command(minutes), timeout=60)
+            # journalctl answers 1 when -g finds nothing
+            return (rc in (0, 1), out if rc in (0, 1) else err)
+
+        def done(res, err):
+            ok, out = res if res else (False, str(err))
+            if not ok:
+                self.win.toast(Adw.Toast(title=_("Nie udało się wczytać logów") + (": " + out[:120] if out else "")))
+                return
+            self.via_helper = helper
+            self.entries = network.parse_fw_log(out)
+            self._level_card()
+            self._show()
+        in_background(work, done)
+
+    def _set_medium(self):
+        confirm(self.win, _("Zmienić poziom logowania?"),
+                ["ufw logging medium", _("Zapisywane będą zablokowane pakiety i nowe przepuszczone połączenia."),
+                 _("Wrócić można tym samym poleceniem z poziomem low.")],
+                _("Zastosuj"), lambda _b: Operator(self.win).run(
+                    _("Poziom logowania zapory"), [helper_step("ufw logging medium", "fw-logging", "medium")],
+                    "firewall", _("Zapora: logowanie medium"), after=self._after_level))
+
+    def _after_level(self):
+        self._level_card()
+        self._load()

@@ -258,6 +258,65 @@ class Network(unittest.TestCase):
         self.assertEqual(network.band(5180), "5 GHz")
 
 
+FWLOG = """1797114767.711478 host kernel: [UFW BLOCK] IN=wlo1 OUT= MAC=01:00 SRC=192.168.0.97 DST=192.168.0.248 LEN=527 PROTO=UDP SPT=37885 DPT=38203 LEN=507
+1797114700.000000 host kernel: [UFW ALLOW] IN= OUT=wlo1 SRC=192.168.0.248 DST=140.82.121.4 LEN=60 PROTO=TCP SPT=51000 DPT=443 WINDOW=64240 SYN
+1797114701.000000 host kernel: [UFW AUDIT] IN= OUT=wlo1 SRC=192.168.0.248 DST=140.82.121.4 LEN=60 PROTO=TCP SPT=51000 DPT=443
+1797114702.000000 host kernel: [UFW BLOCK] IN=wlo1 OUT= SRC=192.168.10.5 DST=224.0.0.1 LEN=36 PROTO=2
+"""
+
+
+class FirewallLog(unittest.TestCase):
+    def test_parse(self):
+        L = network.parse_fw_log(FWLOG)
+        self.assertEqual(len(L), 3)                       # AUDIT skipped
+        self.assertEqual([e["ts"] for e in L], sorted(e["ts"] for e in L))
+        out = L[0]
+        self.assertEqual((out["dir"], out["action"], out["remote"], out["dpt"], out["proto"]),
+                         ("out", "allow", "140.82.121.4", 443, "tcp"))
+        self.assertEqual(L[-1]["dir"], "in")
+        self.assertIsNone(L[1]["dpt"])
+        self.assertEqual(L[1]["proto"], "2")
+
+    def test_addr_query(self):
+        q = network.addr_query
+        self.assertTrue(q("192.168.0")("192.168.0.97"))
+        self.assertTrue(q("192.168.0.")("192.168.0.97"))
+        self.assertFalse(q("192.168.1")("192.168.10.5"))
+        self.assertTrue(q("192.168.10.5")("192.168.10.5"))
+        self.assertFalse(q("192.168.10.5")("192.168.10.50"))
+        self.assertTrue(q("192.168.0.0/16")("192.168.10.5"))
+        self.assertTrue(q("fe80:")("fe80:0000::1"))
+        self.assertTrue(q("")("1.2.3.4"))
+        for bad in ("abc", "300.1", "1.2.3.4.5", "10.0.0.0/99"):
+            self.assertIsNone(q(bad), bad)
+
+    def test_filter_and_summary(self):
+        L = network.parse_fw_log(FWLOG)
+        self.assertEqual(len(network.filter_log(L, "in")), 2)
+        self.assertEqual(len(network.filter_log(L, action="allow")), 1)
+        self.assertEqual(len(network.filter_log(L, match=network.addr_query("192.168.0"))), 2)
+        s = network.log_summary(L)
+        self.assertEqual((s["total"], s["in"], s["out"], s["block"], s["allow"]), (3, 2, 1, 2, 1))
+
+    def test_port_query(self):
+        q = network.port_query
+        self.assertTrue(q("443")(443))
+        self.assertFalse(q("443")(None))
+        self.assertTrue(q("27015:27030")(27020))
+        self.assertTrue(q("22, 80,443")(80))
+        self.assertFalse(q("22,80")(81))
+        for bad in ("abc", "0", "70000", "22,,80"):
+            self.assertIsNone(q(bad), bad)
+        L = network.parse_fw_log(FWLOG)
+        self.assertEqual(len(network.filter_log(L, port=q("443"))), 1)
+        self.assertEqual(len(network.filter_log(L, port=q("37885"))), 1)   # source port
+
+    def test_log_command(self):
+        self.assertIn("--since=-30min", network.log_command(30))
+        with self.assertRaises(ValueError):
+            network.log_command(7)
+
+
 class Background(unittest.TestCase):
     def test_findings_and_snooze(self):
         u = updates.Update("openssl", "1", "2", "apt", security=True)

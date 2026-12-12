@@ -1,7 +1,7 @@
 # Linux System Care Check
 
 A system care center for Ubuntu with GNOME. One window shows updates, cleanup, installed programs (web apps
-included), autostart, disk health, battery and temperatures, the firewall, routing and Wi-Fi, plus backups with **Linux Backup TimeVault**.
+included), autostart, disk health, battery and temperatures, the firewall and its log, routing and Wi-Fi, plus backups with **Linux Backup TimeVault**.
 Background checks show notifications with buttons.
 
 Part of the **JGu Linux Apps** series. Created by: JGu · Supported by Claude.
@@ -23,6 +23,7 @@ Part of the **JGu Linux Apps** series. Created by: JGu · Supported by Claude.
 | **Battery** | Health and cycles, plus a charge limit: the kernel `charge_control_end_threshold`, `charge_types` (Long_Life) or Lenovo conservation mode. The limit is re-applied at boot. Also the power profile |
 | **Monitor** | Charts view or htop view (per-core meters, process table with F3/F6/F9). Live CPU and RAM charts, plus every hwmon sensor (CPU, NVMe, GPU, board) and fan with a sparkline, refreshed every 2 s |
 | **Firewall** | Turn ufw on or off (optionally for 15 min / 1 h / 4 h only), default policies, the rule list, add rules like a cloud firewall portal (templates, ports and ranges, source, position) with a live conflict check and the exact command, delete rules. Warns about duplicate, shadowed and risky rules (databases or remote desktop open to the internet), and a traffic test shows which rule a packet would hit |
+| **Firewall log** | Inbound and outbound packets that ufw logged in the last 5 min, 30 min or 24 h, filtered by direction, verdict, address (full, first octets like `192.168.0`, or a network) and port (single, range or list); the busiest addresses and ports at a glance, and a hint when the logging level hides allowed traffic |
 | **Routing** | The IPv4 / IPv6 routing table with the default route in use, and "where does traffic go?" for any address, with ping |
 | **Wi-Fi** | Signal (dBm and %), band, channel, link speed, ping to the router, a live signal chart, networks nearby and a crowded-channel hint |
 | **Linux Backup TimeVault** | Backup state, "Back up now" and restore guidance. If TimeVault is missing, the app downloads the newest release from GitHub, checks it and installs it |
@@ -54,7 +55,7 @@ running them.
 ## Install
 
 ```bash
-sudo apt install ./linux-system-care-check_0.5.0_all.deb
+sudo apt install ./linux-system-care-check_0.5.1_all.deb
 ```
 
 Recommended: `udisks2` (drive health), `power-profiles-daemon`, `gnome-shell-extension-appindicator` (tray
@@ -69,6 +70,11 @@ python3 -m unittest discover -s tests -v
 
 ## Version history
 
+- **0.5.1** (2026-12-12): Firewall log page (Network → Firewall log): inbound and outbound packets that ufw logged in the
+  last 5 min, 30 min or 24 h, filtered by direction, verdict and an address, its first octets (e.g. `192.168.0`) or a
+  network (`10.0.0.0/8`) and by port, range or list (`443`, `27015:27030`, `22,80,443`); summary with the busiest addresses and ports. Shows when the logging level hides allowed
+  traffic and offers `ufw logging medium` (with confirmation). Read without root for members of `adm`; others read
+  through the helper's read-only `fw-logs`.
 - **0.5.0** (2026-12-06): new Network section. Firewall: turn ufw on or off (optionally only for 15 min / 1 h /
   4 h, a systemd timer turns it back on), default policies, the rule list, adding rules (templates, port ranges,
   source, position) with a live conflict check and the exact ufw command, deleting rules, warnings for duplicate,

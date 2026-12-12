@@ -21,6 +21,7 @@ PAGES = [
     ("temps", "Monitor", "lscc-temp-symbolic", hwpages.TempsPage),
     (None, "SIEĆ", None, None),
     ("firewall", "Zapora", "security-high-symbolic", netpages.FirewallPage),
+    ("fwlog", "Logi zapory", "view-list-bullet-symbolic", netpages.FirewallLogPage),
     ("routing", "Routing", "network-workgroup-symbolic", netpages.RoutingPage),
     ("wifi", "Wi‑Fi", "network-wireless-symbolic", netpages.WifiPage),
     (None, "KOPIE I HISTORIA", None, None),
