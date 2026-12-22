@@ -472,4 +472,7 @@ EN = {
     'Wrócić można tym samym poleceniem z poziomem low.': 'You can go back with the same command and level low.',
     'Poziom logowania zapory': 'Firewall logging level',
     'Zapora: logowanie medium': 'Firewall: logging medium',
+    'Portal dokumentów (aplikacje flatpak)': 'Document portal (Flatpak apps)',
+    'Portal dokumentów uruchomiony ponownie': 'Document portal restarted',
+    'Portal dokumentów nadal bez montowania — uruchom: systemctl --user restart xdg-document-portal': 'Document portal still not mounted — run: systemctl --user restart xdg-document-portal',
 }

@@ -137,6 +137,33 @@ def scan():
     return items
 
 
+def doc_portal_broken(uid=None, active=None, mounted=None):
+    """True when xdg-document-portal runs but /run/user/UID/doc is not mounted.
+
+    Removing a snap revision (snapd-desktop-integration) restarts the portal; AppArmor can then block its
+    FUSE mount, and every Flatpak app that uses the portal (e.g. Viber) refuses to start."""
+    uid = os.getuid() if uid is None else uid
+    if active is None:
+        active = run(["systemctl", "--user", "is-active", "--quiet", "xdg-document-portal"], timeout=10)[0] == 0
+    if mounted is None:
+        mounted = os.path.ismount(f"/run/user/{uid}/doc")
+    return bool(active) and not mounted
+
+
+def repair_doc_portal(wait=3.0):
+    """After snap cleanup: restart the user's document portal if it lost its mount. Only a user service."""
+    import time
+    time.sleep(wait)                       # the portal restarts on its own right after the snap removal
+    if not have("flatpak") or not doc_portal_broken():
+        return True, ""
+    run(["systemctl", "--user", "restart", "xdg-document-portal"], timeout=30)
+    for _i in range(10):
+        if not doc_portal_broken():
+            return True, _("Portal dokumentów uruchomiony ponownie")
+        time.sleep(0.5)
+    return False, _("Portal dokumentów nadal bez montowania — uruchom: systemctl --user restart xdg-document-portal")
+
+
 def clean_user(item_id):
     """Thumbnails / Trash: done by the app itself (user files), never anything else."""
     import shutil

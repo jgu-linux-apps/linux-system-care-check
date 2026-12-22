@@ -67,6 +67,13 @@ class Parsers(unittest.TestCase):
         self.assertEqual(hw.parse_charge_types(None), (None, []))
 
 
+class DocPortal(unittest.TestCase):
+    def test_broken_only_when_running_without_mount(self):
+        self.assertTrue(cleanup.doc_portal_broken(1000, active=True, mounted=False))
+        self.assertFalse(cleanup.doc_portal_broken(1000, active=True, mounted=True))
+        self.assertFalse(cleanup.doc_portal_broken(1000, active=False, mounted=False))
+
+
 class Programs(unittest.TestCase):
     def test_webapp(self):
         self.assertEqual(programs.classify_webapp("chrome-abc-Default.desktop",

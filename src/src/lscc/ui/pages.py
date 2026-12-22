@@ -607,6 +607,8 @@ class CleanupPage(Gtk.Box):
                 steps.append(helper_step(_(it.title), "vacuum-journal"))
             elif it.id == "snap-disabled" and it.args:
                 steps.append(helper_step(_(it.title), "remove-snap-revisions", *it.args))
+                steps.append((_("Portal dokumentów (aplikacje flatpak)"),
+                              lambda prev: (True, "PREVIEW: doc-portal") if prev else cleanup.repair_doc_portal()))
             elif it.id == "old-kernels" and it.args:
                 steps.append(helper_step(_(it.title), "remove-kernels", *it.args))
             elif it.id == "flatpak-unused":

@@ -55,7 +55,7 @@ running them.
 ## Install
 
 ```bash
-sudo apt install ./linux-system-care-check_0.5.2_all.deb
+sudo apt install ./linux-system-care-check_1.0.0_all.deb
 ```
 
 Recommended: `udisks2` (drive health), `power-profiles-daemon`, `gnome-shell-extension-appindicator` (tray
@@ -70,6 +70,10 @@ python3 -m unittest discover -s tests -v
 
 ## Version history
 
+- **1.0.0** (2026-12-22): First stable release. Flatpak apps (e.g. Viber) keep starting after cleaning disabled snap revisions. Removing a
+  revision of snapd-desktop-integration restarts the document portal, and AppArmor can block its FUSE mount, so Flatpak
+  refused to start apps that use it. After snap cleanup the app now checks `/run/user/UID/doc` and, if the portal runs
+  without its mount, restarts the user service `xdg-document-portal` (no root needed).
 - **0.5.2** (2026-12-22): The tray icon reads on a light top bar too. On GNOME the tray uses symbolic icons, which GNOME
   Shell paints in the text colour of the panel and of menus (light and dark mode); the live CPU / RAM / temperature /
   network icon is drawn as a symbolic SVG in the runtime folder, with orange and red levels kept as the theme's warning
