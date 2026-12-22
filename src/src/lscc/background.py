@@ -27,6 +27,34 @@ BUS_NAME = APP_ID + ".Background"
 STATE = os.path.join(GLib.get_user_state_dir(), "linux-system-care-check", "background.json")
 FIRST_DELAY = 120            # seconds after login
 SNOOZE = 24 * 3600
+LIVE_DIR = os.path.join(GLib.get_user_runtime_dir(), PKG_NAME, "tray")
+
+
+def _gnome():
+    return "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "")
+
+
+def _write_live_icon(svg):
+    """Write the live icon to the runtime dir (tmpfs) under a name taken from its content: the tray host
+    caches icons by name, so a new picture needs a new name, and the same picture reuses its file.
+    Keeps the few newest files (the host may still be loading the previous one)."""
+    import hashlib
+    os.makedirs(LIVE_DIR, mode=0o700, exist_ok=True)
+    path = os.path.join(LIVE_DIR, "lscc-live-%s-symbolic.svg" % hashlib.sha1(svg.encode()).hexdigest()[:12])
+    if not os.path.exists(path):
+        with open(path + ".tmp", "w") as f:
+            f.write(svg)
+        os.replace(path + ".tmp", path)
+    else:
+        os.utime(path)
+    old = sorted((os.path.join(LIVE_DIR, n) for n in os.listdir(LIVE_DIR) if n.endswith("-symbolic.svg")),
+                 key=os.path.getmtime)
+    for p in old[:-4]:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return path
 
 
 def load_state():
@@ -143,6 +171,7 @@ class Background:
             self.live_timer = 0
             if self.tray:
                 self.tray.set_pixmap(0, 0, None)
+                self.tray.set_live_file(None)
                 self.tray.set_tooltip(f"{APP_NAME} – {self.summary}")
 
     def _live_tick(self):
@@ -152,8 +181,11 @@ class Background:
             return False
         try:
             from .liveicon import SIZE
-            img, tip = self.live.update(s["tray_live"], s["tray_live_style"])
-            self.tray.set_pixmap(SIZE, SIZE, img)
+            img, tip = self.live.update(s["tray_live"], s["tray_live_style"], symbolic=_gnome())
+            if _gnome():
+                self.tray.set_live_file(_write_live_icon(img))
+            else:
+                self.tray.set_pixmap(SIZE, SIZE, img)
             self.tray.set_tooltip(f"{tip} · {self.summary}")
         except (OSError, ValueError) as e:
             print("live icon:", e)
@@ -168,7 +200,9 @@ class Background:
             self.tray = None
 
     def _tray_icon(self):
-        return "lscc-tray-alert" if self.alert else "lscc-tray"
+        # GNOME Shell paints symbolic icons in the panel's text colour (light and dark top bar)
+        name = "lscc-tray-alert" if self.alert else "lscc-tray"
+        return name + "-symbolic" if _gnome() else name
 
     def _tray_items(self):
         st = settings.load()

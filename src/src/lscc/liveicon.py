@@ -82,6 +82,74 @@ def draw_number(text, frac, sub=None):
     return to_argb(surf)
 
 
+# ------------------------------------------------ symbolic SVG (GNOME Shell)
+# GNOME Shell paints a "-symbolic.svg" icon in the text colour of the top bar / menu
+# (light and dark panels alike) and gives elements with the class "warning", "error" or
+# "success" the theme's state colours. Only fills are recoloured, so text becomes a path.
+
+def _svg(body):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" '
+            f'viewBox="0 0 {SIZE} {SIZE}">{body}</svg>\n')
+
+
+def _level_class(frac):
+    return ' class="error"' if frac >= 0.9 else ' class="warning"' if frac >= 0.7 else ''
+
+
+def _text_path(text, size, base):
+    rec = cairo.RecordingSurface(cairo.CONTENT_ALPHA, None)
+    cr = cairo.Context(rec)
+    cr.select_font_face("Ubuntu Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(size)
+    cr.move_to((SIZE - cr.text_extents(text).x_advance) / 2, base)
+    cr.text_path(text)
+    out = []
+    for kind, pts in cr.copy_path():
+        if kind == cairo.PATH_MOVE_TO:
+            out.append("M%.2f %.2f" % pts)
+        elif kind == cairo.PATH_LINE_TO:
+            out.append("L%.2f %.2f" % pts)
+        elif kind == cairo.PATH_CURVE_TO:
+            out.append("C%.2f %.2f %.2f %.2f %.2f %.2f" % pts)
+        else:
+            out.append("Z")
+    return "".join(out)
+
+
+_FRAME = f'<path opacity=".3" fill-rule="evenodd" d="M0 0H{SIZE}V{SIZE}H0ZM1 1V{SIZE - 1}H{SIZE - 1}V1Z"/>'
+
+
+def svg_number(text, frac, colored=True):
+    size = 19 if len(text) <= 2 else 14 if len(text) <= 3 else 11
+    cls = _level_class(frac) if colored else ""
+    f = max(0.0, min(1.0, frac))
+    return _svg(f'<path{cls} d="{_text_path(text, size, 21)}"/>'
+                f'<rect opacity=".3" x="3" y="{SIZE - 6}" width="{SIZE - 6}" height="3" rx="1"/>'
+                f'<rect{cls} x="3" y="{SIZE - 6}" width="{(SIZE - 6) * f:.2f}" height="3" rx="1"/>')
+
+
+def svg_graph(series, classes, lo=0.0, hi=100.0, mirror=False):
+    """Same bars as draw_graph. classes: per series a fixed class ("success"...) or None = by level."""
+    body = [_FRAME]
+    w = (SIZE - 4) / HIST
+    for si, ser in enumerate(series):
+        vals = ser[-HIST:]
+        for i, v in enumerate(vals):
+            if v is None:
+                continue
+            f = max(0.0, min(1.0, (v - lo) / (hi - lo))) if hi > lo else 0
+            x = 2 + (HIST - len(vals) + i) * w
+            cls = f' class="{classes[si]}"' if classes[si] else _level_class(f)
+            if mirror:
+                hh = f * (SIZE / 2 - 3)
+                y = SIZE / 2 - hh if si == 0 else SIZE / 2
+            else:
+                hh = max(1, f * (SIZE - 4))
+                y = SIZE - 2 - hh
+            body.append(f'<rect{cls} x="{x:.2f}" y="{y:.2f}" width="{max(1, w - 0.6):.2f}" height="{hh:.2f}"/>')
+    return _svg("".join(body))
+
+
 def short_rate(bps):
     if bps is None:
         return "0"
@@ -116,7 +184,8 @@ class LiveIcon:
         h.append(v)
         del h[:-HIST]
 
-    def update(self, metric, style):
+    def update(self, metric, style, symbolic=False):
+        """(icon, tooltip): ARGB pixels, or with symbolic=True the text of a symbolic SVG."""
         d = self.sampler.sample(with_procs=False)
         cpu = d["cpu"]
         ram = 100 * d["mem_used"] / d["mem_total"] if d["mem_total"] else 0
@@ -128,29 +197,36 @@ class LiveIcon:
         self._push("tx", d["tx"])
         if style != "number":                              # graphs: redraw every 6 s at most
             last = self.graph_at.get(metric)
-            if last and time.monotonic() - last[0] < 6:
+            if last and last[2] == symbolic and time.monotonic() - last[0] < 6:
                 return last[1]
         else:
             cpu, ram, temp = (self._steady("cpu", cpu), self._steady("ram", ram, 2, 30),
                               self._steady("temp", temp, 2, 30))
+        number = (lambda text, frac, colored=True: svg_number(text, frac, colored)) if symbolic else \
+            (lambda text, frac, colored=True: draw_number(text, frac))
+        if symbolic:
+            def graph(series, colors, lo=0.0, hi=100.0, mirror=False):
+                return svg_graph(series, [{GREEN: "success", ORANGE: "warning"}.get(c) for c in colors], lo, hi, mirror)
+        else:
+            graph = draw_graph
         if metric == "cpu":
             tip = f"CPU {cpu or 0:.0f}%"
-            img = draw_number(f"{cpu or 0:.0f}", (cpu or 0) / 100) if style == "number" else draw_graph([self.hist["cpu"]], [None])
+            img = number(f"{cpu or 0:.0f}", (cpu or 0) / 100) if style == "number" else graph([self.hist["cpu"]], [None])
         elif metric == "ram":
             tip = f"RAM {ram:.0f}% ({d['mem_used'] / 1e9:.1f} / {d['mem_total'] / 1e9:.1f} GB)"
-            img = draw_number(f"{ram:.0f}", ram / 100) if style == "number" else draw_graph([self.hist["ram"]], [None])
+            img = number(f"{ram:.0f}", ram / 100) if style == "number" else graph([self.hist["ram"]], [None])
         elif metric == "temp":
             t = temp or 0
             tip = f"CPU {t:.0f}°C"
-            img = draw_number(f"{t:.0f}°", (t - 30) / 70) if style == "number" else draw_graph([self.hist["temp"]], [None], 30, 100)
+            img = number(f"{t:.0f}°", (t - 30) / 70) if style == "number" else graph([self.hist["temp"]], [None], 30, 100)
         else:
             rx, tx = d["rx"] or 0, d["tx"] or 0
             tip = f"↓ {short_rate(rx)}B/s  ↑ {short_rate(tx)}B/s"
             if style == "number":
-                img = draw_number(short_rate(max(rx, tx)), 0)
+                img = number(short_rate(max(rx, tx)), 0, colored=False)
             else:
                 top = max([v or 0 for v in self.hist["rx"] + self.hist["tx"]] + [50_000])
-                img = draw_graph([self.hist["rx"], self.hist["tx"]], [GREEN, ORANGE], 0, top, mirror=True)
+                img = graph([self.hist["rx"], self.hist["tx"]], [GREEN, ORANGE], 0, top, mirror=True)
         if style != "number":
-            self.graph_at[metric] = (time.monotonic(), (img, tip))
+            self.graph_at[metric] = (time.monotonic(), (img, tip), symbolic)
         return img, tip

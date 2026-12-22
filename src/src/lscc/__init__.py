@@ -1,6 +1,6 @@
 """Linux System Care Check — system care center for Ubuntu with GNOME Shell (JGu Linux Apps series)."""
-VERSION = "0.5.1"
-BUILD_DATE = "2026-11-14"
+VERSION = "0.5.2"
+BUILD_DATE = "2026-12-22"
 APP_ID = "io.github.jgu.LinuxSystemCareCheck"
 PKG_NAME = "linux-system-care-check"
 APP_NAME = "Linux System Care Check"

@@ -170,6 +170,13 @@ class Tray:
         self.pixmap = new
         self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewIcon", None)
 
+    def set_live_file(self, path):
+        """Live icon as an image file sent by its absolute path (None = back to the named icon).
+        GNOME Shell recolours a "-symbolic.svg" file to the panel's text colour."""
+        if path != getattr(self, "live_file", None):
+            self.live_file = path
+            self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewIcon", None)
+
     def set_icon(self, name):
         if name != self.icon_name:
             self.icon_name = name
@@ -201,7 +208,8 @@ class Tray:
             "Title": GLib.Variant("s", self.title),
             "Status": GLib.Variant("s", "Active"),
             "WindowId": GLib.Variant("i", 0),
-            "IconName": GLib.Variant("s", "" if getattr(self, "pixmap", None) else self.icon_name),
+            "IconName": GLib.Variant("s", getattr(self, "live_file", None)
+                                     or ("" if getattr(self, "pixmap", None) else self.icon_name)),
             "IconPixmap": GLib.Variant("a(iiay)", [(self.pixmap[0], self.pixmap[1], self.pixmap[2])]
                                        if getattr(self, "pixmap", None) else []),
             "IconThemePath": GLib.Variant("s", ICON_DIR),

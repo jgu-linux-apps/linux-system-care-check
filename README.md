@@ -55,7 +55,7 @@ running them.
 ## Install
 
 ```bash
-sudo apt install ./linux-system-care-check_0.5.1_all.deb
+sudo apt install ./linux-system-care-check_0.5.2_all.deb
 ```
 
 Recommended: `udisks2` (drive health), `power-profiles-daemon`, `gnome-shell-extension-appindicator` (tray
@@ -70,6 +70,10 @@ python3 -m unittest discover -s tests -v
 
 ## Version history
 
+- **0.5.2** (2026-12-22): The tray icon reads on a light top bar too. On GNOME the tray uses symbolic icons, which GNOME
+  Shell paints in the text colour of the panel and of menus (light and dark mode); the live CPU / RAM / temperature /
+  network icon is drawn as a symbolic SVG in the runtime folder, with orange and red levels kept as the theme's warning
+  and error colours. Other desktops keep the picture icon.
 - **0.5.1** (2026-12-12): Firewall log page (Network → Firewall log): inbound and outbound packets that ufw logged in the
   last 5 min, 30 min or 24 h, filtered by direction, verdict and an address, its first octets (e.g. `192.168.0`) or a
   network (`10.0.0.0/8`) and by port, range or list (`443`, `27015:27030`, `22,80,443`); summary with the busiest addresses and ports. Shows when the logging level hides allowed
