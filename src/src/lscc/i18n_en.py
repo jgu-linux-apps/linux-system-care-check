@@ -465,6 +465,13 @@ EN = {
     'Wpisy': 'Entries',
     'Najnowsze {n} z {total}.': 'Newest {n} of {total}.',
     'odczyt jako administrator': 'read as administrator',
+    'Bieżące połączenia': 'Current connections',
+    'Otwarte teraz lub zamknięte przed chwilą, także te, których ufw nie zapisuje.':
+        'Open now or closed a moment ago, including those ufw does not log.',
+    'Brak połączeń.': 'No connections.',
+    'Aktywne': 'Active',
+    'Nawiązywane': 'Opening',
+    'Zamykane': 'Closing',
     'Brak wpisów w tym okresie.': 'No entries in this period.',
     'Nie udało się wczytać logów': 'Could not load the log',
     'Zmienić poziom logowania?': 'Change the logging level?',

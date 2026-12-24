@@ -351,6 +351,60 @@ def log_summary(entries, top=5):
             "allow": c["allow"], "addrs": addrs.most_common(top), "ports": ports.most_common(top)}
 
 
+# ====================================================================== current connections
+def _sock_addr(text):
+    """'1.2.3.4:443' / '[fe80::1]%wlo1:443' / '[::ffff:1.2.3.4]:22' / '0.0.0.0:*' → (address, port or None)."""
+    host, _sep, port = text.rpartition(":")
+    host = host.split("%")[0].strip("[]")
+    if host.lower().startswith("::ffff:") and "." in host:
+        host = host[7:]
+    return host, int(port) if port.isdigit() else None
+
+
+def parse_connections(text):
+    """`ss -tunapHO` → connections in the shape of the log entries, so filter_log works on them too.
+    Same direction, remote address, service port and program = one row with a count. Loopback is
+    skipped. Inbound = the local port is one this computer listens on. A connection still being
+    opened may be blocked on the way, so its action is 'opening', not 'allow'."""
+    socks, listening = [], set()
+    for line in text.splitlines():
+        p = line.split(None, 6)
+        if len(p) < 6 or p[0] not in ("tcp", "udp"):
+            continue
+        proto, state = p[0], p[1]
+        (src, spt), (dst, dpt) = _sock_addr(p[4]), _sock_addr(p[5])
+        if dpt is None:
+            listening.add((proto, spt))
+            continue
+        m = re.search(r'\(\("([^"]+)"', p[6]) if len(p) > 6 else None
+        socks.append((proto, state, src, spt, dst, dpt, m.group(1) if m else ""))
+    res = {}
+    for proto, state, local, lpt, remote, rpt, app in socks:
+        try:
+            if ipaddress.ip_address(remote).is_loopback:
+                continue
+        except ValueError:
+            continue
+        inbound = (proto, lpt) in listening
+        kind = "active" if state == "ESTAB" else "opening" if state in ("SYN-SENT", "SYN-RECV") else "closing"
+        key = (inbound, proto, remote, lpt if inbound else rpt, app, kind)
+        if key in res:
+            res[key]["count"] += 1
+            continue
+        res[key] = {"action": "opening" if kind == "opening" else "allow", "state": kind, "count": 1, "app": app,
+                    "dir": "in" if inbound else "out", "proto": proto, "remote": remote,
+                    "src": remote if inbound else local, "dst": local if inbound else remote,
+                    "spt": rpt if inbound else lpt, "dpt": lpt if inbound else rpt}
+    order = ("active", "opening", "closing")
+    return sorted(res.values(), key=lambda c: (order.index(c["state"]), -c["count"], c["remote"]))
+
+
+def connections():
+    """Open and just-closed connections; None when ss fails. No root: programs of other users stay unnamed."""
+    rc, out, _e = run(["ss", "-tunapHO"], timeout=15)
+    return parse_connections(out) if rc == 0 else None
+
+
 # ====================================================================== routing
 def routes(v6=False):
     rc, out, _e = run(["ip", "-j", "-6" if v6 else "-4", "route", "show", "table", "main"])

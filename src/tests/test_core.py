@@ -323,6 +323,28 @@ class FirewallLog(unittest.TestCase):
         with self.assertRaises(ValueError):
             network.log_command(7)
 
+    def test_connections(self):
+        out = '''tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
+udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:* users:(("x",pid=1,fd=1))
+tcp ESTAB 0 0 192.168.0.5:40001 9.9.9.9:443 users:(("firefox",pid=2,fd=3))
+tcp ESTAB 0 0 192.168.0.5:40002 9.9.9.9:443 users:(("firefox",pid=2,fd=4))
+tcp ESTAB 0 0 [::ffff:192.168.0.5]:22 [::ffff:192.168.0.9]:50000
+tcp ESTAB 0 0 127.0.0.1:631 127.0.0.1:50001
+tcp SYN-SENT 0 1 192.168.0.5:40003 8.8.4.4:25 users:(("nc",pid=3,fd=3))
+udp ESTAB 0 0 [fe80::1]%wlo1:546 [fe80::2]:547
+tcp TIME-WAIT 0 0 192.168.0.5:40004 1.1.1.1:443
+'''
+        cs = network.parse_connections(out)
+        self.assertEqual(len(cs), 5)
+        web = next(c for c in cs if c["remote"] == "9.9.9.9")
+        self.assertEqual((web["dir"], web["dpt"], web["app"], web["count"], web["state"]), ("out", 443, "firefox", 2, "active"))
+        ssh = next(c for c in cs if c["remote"] == "192.168.0.9")
+        self.assertEqual((ssh["dir"], ssh["dpt"], ssh["app"]), ("in", 22, ""))
+        self.assertEqual(cs[-1]["state"], "closing")
+        self.assertEqual(len(network.filter_log(cs, action="allow")), 4)      # the one being opened may be blocked
+        self.assertEqual(network.filter_log(cs, action="block"), [])
+        self.assertEqual(network.filter_log(cs, match=network.addr_query("192.168.0"), port=network.port_query("22")), [ssh])
+
 
 class Background(unittest.TestCase):
     def test_findings_and_snooze(self):

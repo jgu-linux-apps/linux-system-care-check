@@ -562,6 +562,7 @@ LOG_PERIOD_NAMES = ("Ostatnie 5 minut", "Ostatnie 30 minut", "Ostatnie 24 godzin
 LOG_DIRS = ("all", "in", "out")
 LOG_ACTIONS = ("all", "block", "allow")
 LOG_ROWS = 300
+CONN_STATES = {"active": ("Aktywne", "ok"), "opening": ("Nawiązywane", "warn"), "closing": ("Zamykane", "")}
 
 
 def _can_read_journal():
@@ -587,7 +588,10 @@ class FirewallLogPage(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
         self.entries = None
+        self.conns = None           # current connections, read once "Check" was pressed
         self.period = 0
+        self.seq = 0                # only the newest load may fill the page
+        self.resetting = False
         self.via_helper = False
         self.box = page_box()
         self.append(scrolled(self.box))
@@ -598,6 +602,7 @@ class FirewallLogPage(Gtk.Box):
     # ------------------------------------------------------------ layout
     def _build(self):
         self.box.append(header(_("Logi zapory"), _("Ruch przychodzący i wychodzący zapisany przez ufw"),
+                               button(_("Sprawdź"), self._check_all, primary=True, icon="system-search-symbolic"),
                                button(_("Odśwież"), self._load, icon="view-refresh-symbolic")))
         self.level_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.box.append(self.level_box)
@@ -643,8 +648,11 @@ class FirewallLogPage(Gtk.Box):
         self.level_box.append(c)
 
     def _show(self):
+        if self.resetting:
+            return
         clear(self.out)
         if self.entries is None:
+            self._connections(self.conns)
             c = card()
             if _can_read_journal():
                 c.append(label(_("Wczytywanie…"), "dim-label"))
@@ -671,7 +679,28 @@ class FirewallLogPage(Gtk.Box):
         shown = network.filter_log(self.entries, LOG_DIRS[self.w_dir.get_selected()],
                                    LOG_ACTIONS[self.w_act.get_selected()], match, pmatch)
         self._summary(shown)
+        if self.conns is not None:
+            self._connections(network.filter_log(self.conns, LOG_DIRS[self.w_dir.get_selected()],
+                                                 LOG_ACTIONS[self.w_act.get_selected()], match, pmatch))
         self._list(shown)
+
+    def _connections(self, conns):
+        if conns is None:
+            return
+        grp = Adw.PreferencesGroup(title=_("Bieżące połączenia"),
+                                   description=_("Otwarte teraz lub zamknięte przed chwilą, także te, których ufw nie zapisuje."))
+        if not conns:
+            grp.add(Adw.ActionRow(title=_("Brak połączeń.")))
+        for c in conns[:LOG_ROWS]:
+            arrow = "↓" if c["dir"] == "in" else "↑"
+            row = Adw.ActionRow(title=GLib.markup_escape_text(
+                f"{arrow} {c['remote']}  :{c['dpt']} {c['proto'].upper()}" + (f"  ×{c['count']}" if c["count"] > 1 else "")))
+            row.set_subtitle(GLib.markup_escape_text(
+                " · ".join(filter(None, (_(DIR_NAMES[c["dir"]]), c["app"])))))
+            txt, kind = CONN_STATES[c["state"]]
+            row.add_prefix(chip(_(txt), kind))
+            grp.add(row)
+        self.out.append(grp)
 
     def _summary(self, shown):
         s = network.log_summary(shown)
@@ -733,8 +762,22 @@ class FirewallLogPage(Gtk.Box):
         self.out.append(grp)
 
     # ------------------------------------------------------------ actions
+    def _check_all(self):
+        """All recent traffic at once: clear every filter, take the longest period and add the connections."""
+        self.resetting = True
+        for w in (self.w_dir, self.w_act):
+            w.set_selected(0)
+        for w in (self.w_addr, self.w_port):
+            w.set_text("")
+        self.w_period.set_selected(len(network.LOG_PERIODS) - 1)
+        self.resetting = False
+        self.conns = []
+        self._load(helper=not _can_read_journal())
+
     def _period_changed(self, *_a):
         self.period = self.w_period.get_selected()
+        if self.resetting:
+            return
         if self.entries is not None or _can_read_journal():
             self._load(helper=self.via_helper)
 
@@ -744,8 +787,14 @@ class FirewallLogPage(Gtk.Box):
             self._show()
             return
         minutes = network.LOG_PERIODS[self.period]
+        self.seq += 1
+        seq, with_conns = self.seq, self.conns is not None
 
         def work():
+            conns = network.connections() if with_conns else None
+            return conns, read_log()
+
+        def read_log():
             if helper:
                 return helperclient.run("fw-logs", str(minutes), preview=False, timeout=120)
             from ..sysrun import run
@@ -754,9 +803,14 @@ class FirewallLogPage(Gtk.Box):
             return (rc in (0, 1), out if rc in (0, 1) else err)
 
         def done(res, err):
-            ok, out = res if res else (False, str(err))
+            if seq != self.seq:
+                return
+            conns, (ok, out) = res if res else (None, (False, str(err)))
+            if with_conns:
+                self.conns = conns
             if not ok:
                 self.win.toast(Adw.Toast(title=_("Nie udało się wczytać logów") + (": " + out[:120] if out else "")))
+                self._show()
                 return
             self.via_helper = helper
             self.entries = network.parse_fw_log(out)
